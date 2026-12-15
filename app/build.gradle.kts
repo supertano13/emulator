@@ -16,19 +16,19 @@ android {
         ndk { abiFilters += "arm64-v8a" }
     }
 
-    // La libreria si trova in src/main/arm64-v8a/libqemu.so.
-    // Impostando src/main come root, "arm64-v8a" viene riconosciuta
-    // correttamente come cartella ABI da Android Gradle Plugin.
+    // src/main contiene la directory ABI arm64-v8a e anche gli assets.
+    // La directory assets viene esclusa sotto, così solo arm64-v8a viene
+    // trattata come directory di librerie native.
     sourceSets {
         getByName("main") {
             jniLibs.srcDir("src/main")
         }
     }
 
-    // QEMU viene avviato come processo esterno: estrai le librerie native su disco.
     packaging {
         jniLibs {
             useLegacyPackaging = true
+            excludes += setOf("assets/**")
         }
     }
 
