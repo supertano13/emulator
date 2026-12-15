@@ -16,19 +16,11 @@ android {
         ndk { abiFilters += "arm64-v8a" }
     }
 
-    // src/main contiene la directory ABI arm64-v8a e anche gli assets.
-    // La directory assets viene esclusa sotto, così solo arm64-v8a viene
-    // trattata come directory di librerie native.
-    sourceSets {
-        getByName("main") {
-            jniLibs.srcDir("src/main")
-        }
-    }
-
+    // Android riconosce automaticamente jniLibs/arm64-v8a come ABI arm64-v8a.
+    // Le librerie in assets/qemu-libs restano normali asset da estrarre a runtime.
     packaging {
         jniLibs {
             useLegacyPackaging = true
-            excludes += setOf("assets/**")
         }
     }
 
