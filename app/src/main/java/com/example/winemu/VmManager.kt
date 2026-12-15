@@ -19,7 +19,7 @@ object VmManager {
         runCatching {
             val f = logFile(ctx)
             if (!f.exists()) return "Nessun log creato."
-            f.readLines().takeLast(40).joinToString("\n").ifBlank { "(log vuoto)" }
+            f.readLines().takeLast(50).joinToString("\n").ifBlank { "(log vuoto)" }
         }.getOrDefault("Errore lettura log")
 
     private fun prepareData(ctx: Context): File {
@@ -43,75 +43,82 @@ object VmManager {
         val log = StringBuilder()
         fun L(s: String) { log.append(s).append('\n') }
 
+        val libDir = File(ctx.applicationInfo.nativeLibraryDir)
+        L("nativeLibraryDir: ${libDir.absolutePath}")
+        L("Libs presenti: ${libDir.list()?.joinToString(", ") ?: "(nessuna)"}")
+
         val engine = engineFile(ctx)
         if (!engine.exists()) {
-            L("ERRORE: libqemu.so non trovato in ${engine.absolutePath}")
+            L("ERRORE: libqemu.so non trovato")
             logFile(ctx).writeText(log.toString())
             throw IllegalStateException("libqemu.so mancante")
         }
-        L("Engine: ${engine.absolutePath} (${engine.length()} bytes)")
-        L("nativeLibraryDir: ${ctx.applicationInfo.nativeLibraryDir}")
+        L("Engine: ${engine.absolutePath} (${engine.length()} bytes) canExecute=${engine.canExecute()}")
 
         val data = prepareData(ctx)
-        val biosList = data.list()?.joinToString(", ") ?: "(vuota)"
         L("qemu-data: ${data.absolutePath}")
-        L("BIOS: $biosList")
+        L("BIOS: ${data.list()?.joinToString(", ") ?: "(vuota)"}")
 
         val iso = isoFile(ctx)
         if (!iso.exists() || iso.length() == 0L) {
-            L("ERRORE: ISO mancante: ${iso.absolutePath}")
+            L("ERRORE: ISO mancante")
             logFile(ctx).writeText(log.toString())
             throw IllegalStateException("ISO di Windows non trovata")
         }
-        L("ISO: ${iso.absolutePath} (${iso.length() / 1024 / 1024} MB)")
+        L("ISO: ${iso.length() / 1024 / 1024} MB")
 
         val disk = diskFile(ctx)
         if (!disk.exists()) {
-            L("Creo disco sparse ${diskGb} GB...")
-            RandomAccessFile(disk, "rw").use { it.setLength(diskGb * 1024L * 1024L * 1024L) }
+            val gb = minOf(diskGb, 16)
+            L("Creo disco sparse ${gb} GB...")
+            RandomAccessFile(disk, "rw").use { it.setLength(gb * 1024L * 1024L * 1024L) }
         }
         L("Disco: ${disk.absolutePath}")
 
-        // Parametri compatibili con QEMU 5.1 (Limbo)
+        // RAM moderata: 2048 su molti telefoni è al limite con TCG
+        val mem = ramMb.coerceIn(512, 2048)
+        val smp = cpus.coerceIn(1, 2)
+
         val args = listOf(
             engine.absolutePath,
             "-L", data.absolutePath,
-            "-machine", "pc,accel=tcg",
+            "-M", "pc-i440fx-2.12",
             "-cpu", "qemu64",
-            "-m", ramMb.toString(),
-            "-smp", cpus.toString(),
+            "-m", mem.toString(),
+            "-smp", smp.toString(),
             "-drive", "file=${disk.absolutePath},format=raw,if=ide,index=0,media=disk",
             "-drive", "file=${iso.absolutePath},format=raw,if=ide,index=1,media=cdrom,readonly=on",
             "-boot", "order=dc",
             "-vga", "std",
-            "-usb",
-            "-device", "usb-tablet",
-            "-netdev", "user,id=n0",
-            "-device", "e1000,netdev=n0",
             "-display", "none",
             "-vnc", "127.0.0.1:0",
-            "-serial", "none",
-            "-parallel", "none",
-            "-monitor", "none"
+            "-serial", "file:${File(ctx.filesDir, "serial.log").absolutePath}"
         )
         L("Comando: ${args.joinToString(" ")}")
 
         try {
             val pb = ProcessBuilder(args)
-            pb.directory(ctx.filesDir)
-            pb.environment()["LD_LIBRARY_PATH"] = ctx.applicationInfo.nativeLibraryDir
+            pb.directory(data) // working dir = bios folder
+            pb.environment()["LD_LIBRARY_PATH"] = libDir.absolutePath
+            pb.environment()["SDL_VIDEODRIVER"] = "dummy"
+            pb.environment()["SDL_AUDIODRIVER"] = "dummy"
+            pb.environment()["QEMU_AUDIO_DRV"] = "none"
             pb.redirectErrorStream(true)
-            // salva il pre-log, poi QEMU appende / sovrascrive: teniamo pre-log in memoria e lo uniamo dopo
-            val preLog = log.toString()
             val outFile = logFile(ctx)
-            outFile.writeText(preLog)
+            outFile.writeText(log.toString())
             pb.redirectOutput(ProcessBuilder.Redirect.appendTo(outFile))
             process = pb.start()
-            L("Processo avviato")
-            Thread.sleep(1000)
+            Thread.sleep(2000)
             if (process?.isAlive != true) {
                 val code = runCatching { process?.exitValue() }.getOrNull()
                 outFile.appendText("\nQEMU terminato subito. exitCode=$code\n")
+                // serial log se presente
+                val serial = File(ctx.filesDir, "serial.log")
+                if (serial.exists()) {
+                    outFile.appendText("serial.log:\n${serial.readText().takeLast(2000)}\n")
+                }
+            } else {
+                outFile.appendText("\nQEMU ancora in esecuzione dopo 2s\n")
             }
         } catch (e: Exception) {
             logFile(ctx).appendText("ERRORE avvio: ${e.javaClass.simpleName}: ${e.message}\n")
