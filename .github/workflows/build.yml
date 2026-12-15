@@ -15,9 +15,16 @@ jobs:
 
       - name: Verifica librerie QEMU
         run: |
-          echo "Controllo libqemu.so..."
-          test -s app/src/main/arm64-v8a/libqemu.so
-          file app/src/main/arm64-v8a/libqemu.so
+          set -euxo pipefail
+          echo "Controllo libqemu.so nel percorso Android corretto..."
+          test -s app/src/main/jniLibs/arm64-v8a/libqemu.so
+          if head -c 100 app/src/main/jniLibs/arm64-v8a/libqemu.so | grep -q "git-lfs.github.com/spec"; then
+            echo "ERRORE: libqemu.so è ancora un puntatore Git LFS, non il binario scaricato."
+            git lfs ls-files
+            exit 1
+          fi
+          file app/src/main/jniLibs/arm64-v8a/libqemu.so
+          ls -lh app/src/main/jniLibs/arm64-v8a/libqemu.so
           echo "Controllo librerie di supporto..."
           find app/src/main/assets/qemu-libs -maxdepth 1 -type f -printf '%f %s bytes\n' 2>/dev/null || true
 
