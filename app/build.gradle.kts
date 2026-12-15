@@ -15,8 +15,22 @@ android {
         versionName = "1.0"
         ndk { abiFilters += "arm64-v8a" }
     }
-    // Serve per avere i .so estratti su disco: QEMU viene eseguito come processo
-    packaging { jniLibs { useLegacyPackaging = true } }
+
+    // Il repository conserva libqemu.so in questa cartella: registrala come
+    // directory di librerie native affinché venga inclusa nell'APK.
+    sourceSets {
+        getByName("main") {
+            jniLibs.srcDir("src/main/arm64-v8a")
+        }
+    }
+
+    // Serve per avere i .so estratti su disco: QEMU viene eseguito come processo.
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
