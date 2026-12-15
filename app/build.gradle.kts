@@ -16,15 +16,16 @@ android {
         ndk { abiFilters += "arm64-v8a" }
     }
 
-    // Il repository conserva libqemu.so in questa cartella: registrala come
-    // directory di librerie native affinché venga inclusa nell'APK.
+    // La libreria si trova in src/main/arm64-v8a/libqemu.so.
+    // Impostando src/main come root, "arm64-v8a" viene riconosciuta
+    // correttamente come cartella ABI da Android Gradle Plugin.
     sourceSets {
         getByName("main") {
-            jniLibs.srcDir("src/main/arm64-v8a")
+            jniLibs.srcDir("src/main")
         }
     }
 
-    // Serve per avere i .so estratti su disco: QEMU viene eseguito come processo.
+    // QEMU viene avviato come processo esterno: estrai le librerie native su disco.
     packaging {
         jniLibs {
             useLegacyPackaging = true
