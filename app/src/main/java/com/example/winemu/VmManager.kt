@@ -36,24 +36,43 @@ object VmManager {
         return dir
     }
 
-    /** Estrae le .so di supporto da assets in filesDir (LD_LIBRARY_PATH). */
+    /**
+     * Estrae le .so di supporto da assets in filesDir (LD_LIBRARY_PATH).
+     * - Si rifà l'estrazione ad ogni nuova installazione/aggiornamento dell'APK
+     *   (prima il vecchio contenuto restava e le librerie nuove venivano ignorate).
+     * - Crea gli alias senza versione: "libopus.so.0" -> "libopus.so", perché il
+     *   linker Android cerca il nome esatto scritto nelle dipendenze.
+     */
     private fun prepareLibs(ctx: Context): File {
         val dir = libsDir(ctx)
-        dir.mkdirs()
+        val stamp = runCatching {
+            ctx.packageManager.getPackageInfo(ctx.packageName, 0).lastUpdateTime.toString()
+        }.getOrDefault("0")
         val marker = File(dir, ".ok")
+        if (marker.exists() && marker.readText() == stamp) return dir
+
+        dir.deleteRecursively()
+        dir.mkdirs()
         val names = ctx.assets.list("qemu-libs") ?: emptyArray()
-        if (!marker.exists() || dir.list()?.size ?: 0 < names.size / 2) {
-            names.forEach { name ->
-                if (name.isNullOrBlank()) return@forEach
-                try {
-                    ctx.assets.open("qemu-libs/$name").use { i ->
-                        File(dir, name).outputStream().use { o -> i.copyTo(o) }
-                    }
-                    File(dir, name).setReadable(true, false)
-                } catch (_: Exception) { }
-            }
-            marker.writeText("ok")
+        names.forEach { name ->
+            if (name.isNullOrBlank() || name.startsWith(".")) return@forEach
+            try {
+                ctx.assets.open("qemu-libs/$name").use { i ->
+                    File(dir, name).outputStream().use { o -> i.copyTo(o) }
+                }
+                File(dir, name).setReadable(true, false)
+            } catch (_: Exception) { }
         }
+        val versioned = Regex("^(lib.+\\.so)\\.[0-9][0-9.]*$")
+        dir.list()?.forEach { name ->
+            val base = versioned.find(name)?.groupValues?.get(1) ?: return@forEach
+            val target = File(dir, base)
+            if (!target.exists()) {
+                File(dir, name).copyTo(target)
+                target.setReadable(true, false)
+            }
+        }
+        marker.writeText(stamp)
         return dir
     }
 
