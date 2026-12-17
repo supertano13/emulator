@@ -22,17 +22,29 @@ object VmManager {
             f.readLines().takeLast(50).joinToString("\n").ifBlank { "(log vuoto)" }
         }.getOrDefault("Errore lettura log")
 
+    /** Copia ricorsivamente una cartella di assets (BIOS + cartella keymaps). */
+    private fun copyAssetDir(ctx: Context, assetPath: String, dest: File) {
+        dest.mkdirs()
+        val children = ctx.assets.list(assetPath) ?: return
+        for (name in children) {
+            if (name.isBlank()) continue
+            val child = "$assetPath/$name"
+            val sub = ctx.assets.list(child)
+            if (sub != null && sub.isNotEmpty()) {
+                copyAssetDir(ctx, child, File(dest, name))
+            } else {
+                try {
+                    ctx.assets.open(child).use { i ->
+                        File(dest, name).outputStream().use { o -> i.copyTo(o) }
+                    }
+                } catch (_: Exception) { }
+            }
+        }
+    }
+
     private fun prepareData(ctx: Context): File {
         val dir = File(ctx.filesDir, "qemu-data")
-        dir.mkdirs()
-        ctx.assets.list("qemu-data")?.forEach { name ->
-            if (name.isNullOrBlank()) return@forEach
-            try {
-                ctx.assets.open("qemu-data/$name").use { i ->
-                    File(dir, name).outputStream().use { o -> i.copyTo(o) }
-                }
-            } catch (_: Exception) { }
-        }
+        copyAssetDir(ctx, "qemu-data", dir)
         return dir
     }
 
