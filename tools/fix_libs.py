@@ -74,6 +74,26 @@ def main():
         files.discard(f)
         print(f'avviso: {f} non è un ELF, ignorato')
 
+    cc = os.environ.get('CC') or (os.path.join(ndk, 'toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang') if ndk else '')
+    tmp = '/tmp/stubs'
+    os.makedirs(tmp, exist_ok=True)
+
+    def build_stub(name, syms):
+        src = os.path.join(tmp, name + '.c')
+        with open(src, 'w') as f:
+            f.write('\n'.join(f'__attribute__((visibility("default"),used)) long {x}(void){{return 0;}}' for x in syms) + '\n')
+        out = os.path.join(tmp, name)
+        if dry:
+            return out
+        if not cc:
+            sys.exit("ERRORE: compilatore non trovato (serve l'NDK o la variabile CC)")
+        r = subprocess.run([cc, '-shared', '-nostdlib', '-fPIC', '-fvisibility=default', '-fno-builtin', '-w',
+                            '-Wl,-soname,' + name, '-Wl,-z,max-page-size=16384', '-o', out, src],
+                           capture_output=True, text=True)
+        if r.returncode != 0:
+            sys.exit('ERRORE compilando lo stub ' + name + ':\n' + r.stderr)
+        return out
+
     # --- 1. alias per SONAME ---
     for f in sorted(files):
         _, so = dyn_info(os.path.join(libdir, f))
@@ -81,6 +101,22 @@ def main():
             print(f'alias: {f} -> {so}')
             shutil.copy(os.path.join(libdir, f), os.path.join(libdir, so))
             files.add(so)
+
+    # --- 1b. librerie opzionali che si bloccano all'avvio (libssh: serve solo per dischi via SSH) ---
+    force = [x for x in os.environ.get('FORCE_STUB', 'libssh.so').split(',') if x]
+    for target in force:
+        holders = [f for f in sorted(files) if dyn_info(os.path.join(libdir, f))[1] == target]
+        if not holders:
+            continue
+        syms = set()
+        for f in holders:
+            syms |= dyn_syms(os.path.join(libdir, f))[0]
+        syms = sorted(x for x in syms if IDENT.match(x))
+        print(f'sostituisco {target} con uno stub ({len(syms)} simboli, file: {", ".join(holders)})')
+        built = build_stub(target, syms)
+        if not dry:
+            for f in holders:
+                shutil.copy(built, os.path.join(libdir, f))
 
     # --- librerie di sistema Android (dall'NDK) ---
     sysdir = sysroot = None
@@ -122,31 +158,19 @@ def main():
         for s in system:
             provided |= dyn_syms(os.path.join(sysdir, s))[0]
 
-    # --- 3. librerie "finte" ---
-    cc = os.environ.get('CC') or (os.path.join(ndk, 'toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang') if ndk else '')
-    tmp = '/tmp/stubs'
-    os.makedirs(tmp, exist_ok=True)
+    # --- 3. librerie "finte" per le dipendenze mancanti ---
     for name, requesters in sorted(missing.items()):
         need = set()
         for r in requesters:
             need |= dyn_syms(r)[1]
-        syms = sorted(s for s in need - provided if IDENT.match(s))
+        syms = sorted(x for x in need - provided if IDENT.match(x))
         print(f'stub {name}: {len(syms)} simboli (richiesta da {", ".join(sorted(os.path.basename(r) for r in requesters))})')
-        src = os.path.join(tmp, name + '.c')
-        with open(src, 'w') as f:
-            f.write('\n'.join(f'__attribute__((visibility("default"),used)) void {s}(void){{}}' for s in syms) + '\n')
-        if dry:
-            continue
-        if not cc:
-            sys.exit('ERRORE: compilatore non trovato (serve l\'NDK o la variabile CC)')
-        out = os.path.join(libdir, name)
-        r = subprocess.run([cc, '-shared', '-nostdlib', '-fPIC', '-fvisibility=default', '-fno-builtin', '-w',
-                            '-Wl,-soname,' + name, '-Wl,-z,max-page-size=16384', '-o', out, src],
-                           capture_output=True, text=True)
-        if r.returncode != 0:
-            sys.exit('ERRORE compilando lo stub ' + name + ':\n' + r.stderr)
+        built = build_stub(name, syms)
+        if not dry:
+            shutil.copy(built, os.path.join(libdir, name))
     print('Fatto.')
 
 
 if __name__ == '__main__':
     main()
+   
