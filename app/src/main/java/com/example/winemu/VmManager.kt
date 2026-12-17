@@ -123,14 +123,15 @@ object VmManager {
             RandomAccessFile(disk, "rw").use { it.setLength(gb * 1024L * 1024L * 1024L) }
         }
 
-        val mem = ramMb.coerceIn(512, 2048)
-        val smp = cpus.coerceIn(1, 2)
+        val mem = ramMb.coerceIn(512, 4096)
+        val smp = cpus.coerceIn(1, 4)
 
         val args = listOf(
             engine.absolutePath,
             "-L", data.absolutePath,
             "-M", "pc",
-            "-cpu", "qemu64",
+            "-accel", "tcg,thread=multi",
+            "-cpu", "max",
             "-m", mem.toString(),
             "-smp", smp.toString(),
             "-drive", "file=${disk.absolutePath},format=raw,if=ide,index=0,media=disk",
